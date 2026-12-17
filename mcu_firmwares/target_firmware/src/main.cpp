@@ -26,7 +26,7 @@ const int TEST_PINS[] = {VCC_CTRL_PIN, // P0_13 (VCC)
 const int NUM_TEST_PINS = sizeof(TEST_PINS) / sizeof(TEST_PINS[0]);
 
 // Protocol timings
-const int SEQ_MS = 150; // duration for each pin in sequence
+const unsigned long PIN_HOLD_LIMIT_MS = 500;
 
 enum State { STATE_HANDSHAKE, STATE_IDLE };
 
@@ -57,15 +57,23 @@ void setup() {
 void loop() {
   unsigned long now = millis();
   static int seqIndex = 0;
+  static bool pinHigh = false;
+  static unsigned long pinHighSince = 0;
 
   String cmd = host.readCommand();
   cmd.trim();
   if (cmd.length()) {
 
-    if (cmd.equalsIgnoreCase("INIT")) {
+    if (cmd.equalsIgnoreCase("VERSION")) {
+      host.println("Target: VERSION " TESTER_PROTOCOL " " TESTER_BUILD_REVISION " DFU_SELF");
+    } else if (cmd.equalsIgnoreCase("DFU_SELF")) {
+      setAll(LOW);
+      enterSerialDfu();
+    } else if (cmd.equalsIgnoreCase("INIT")) {
       state = STATE_IDLE;
       setAll(LOW);
       seqIndex = 0;
+      pinHigh = false;
       host.println("Target: READY");
       digitalWrite(LED_STATUS_PIN, LOW);
     } else if (cmd.equalsIgnoreCase("START_ALL_HIGH")) {
@@ -83,19 +91,23 @@ void loop() {
     } else if (cmd.equalsIgnoreCase("START_SEQUENCE")) {
       state = STATE_IDLE;
       host.println("Target: STAGE — SEQUENCE: BEGIN");
+      setAll(LOW);
       seqIndex = 0;
-    } else if (cmd.equalsIgnoreCase("NEXT_PIN")) {
-      state = STATE_IDLE;
-      if (seqIndex < NUM_TEST_PINS) {
-        digitalWrite(TEST_PINS[seqIndex], HIGH);
-        delay(SEQ_MS);
-        digitalWrite(TEST_PINS[seqIndex], LOW);
-        seqIndex++;
-        if (seqIndex == NUM_TEST_PINS) {
-          host.println("Target: STAGE — SEQUENCE: ALL OK");
-        }
-      }
+      pinHigh = false;
+    } else if (cmd.equalsIgnoreCase("NEXT_PIN") && !pinHigh && seqIndex < NUM_TEST_PINS) {
+      digitalWrite(TEST_PINS[seqIndex], HIGH);
+      pinHigh = true;
+      pinHighSince = now;
+      host.println("Target: PIN_HIGH");
     }
+  }
+
+  if (pinHigh && (cmd.equalsIgnoreCase("PIN_LOW") || now - pinHighSince >= PIN_HOLD_LIMIT_MS)) {
+    const bool requested = cmd.equalsIgnoreCase("PIN_LOW");
+    digitalWrite(TEST_PINS[seqIndex], LOW);
+    pinHigh = false;
+    seqIndex++;
+    host.println(requested ? "Target: PIN_LOW" : "Target: PIN_TIMEOUT");
   }
 
   if (state == STATE_HANDSHAKE) {

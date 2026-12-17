@@ -45,11 +45,11 @@ const unsigned long DEBOUNCE_MS = 50;
 
 // --- State variables ---
 TestState state = STATE_HANDSHAKE;
-unsigned long stateStartMs = 0;
 unsigned long nextPinRequestMs = 0;
 unsigned long lastBlinkMs = 0;
 unsigned long lastButtonEdgeMs = 0;
 bool lastButtonState = HIGH; // INPUT_PULLUP
+bool stableButtonState = HIGH;
 int expectedIndex = 0;
 bool pinWasHigh[NUM_TEST_PINS];
 bool precheckAllHighOk = false;
@@ -59,6 +59,8 @@ bool startAllHighRequested = false;
 bool startAllLowRequested = false;
 bool startSequenceRequested = false;
 bool nextPinRequested = false;
+bool waitingForPinLow = false;
+bool sequencePassed = true;
 
 // One-time BEGIN log flags for stages
 bool beginAllHighPrinted = false;
@@ -68,7 +70,6 @@ bool beginFailPrinted = false;
 
 void toState(TestState s) {
   state = s;
-  stateStartMs = millis();
 }
 
 // Initialize serial, pins, and state machine. Prints "Master: READY".
@@ -119,13 +120,17 @@ void loop() {
   String cmd = host.readCommand();
   cmd.trim();
   if (cmd.length()) {
-    if (cmd.equalsIgnoreCase("SYNC")) {
+    if (cmd.equalsIgnoreCase("VERSION")) {
+      host.println("Master: VERSION " TESTER_PROTOCOL " " TESTER_BUILD_REVISION);
+    } else if (cmd.equalsIgnoreCase("SYNC")) {
+      digitalWrite(LED_PCB_PIN, LOW);
       startRequested = false;
       toState(STATE_WAIT_BUTTON);
       host.println("Master: READY");
     } else if (cmd.equalsIgnoreCase("INIT")) {
       if (state == STATE_HANDSHAKE || state == STATE_WAIT_BUTTON ||
           state == STATE_FAIL || state == STATE_SUCCESS) {
+        digitalWrite(LED_PCB_PIN, LOW);
         // pulseReset();
         host.println("Master: READY");
         toState(STATE_WAIT_BUTTON);
@@ -139,12 +144,24 @@ void loop() {
       startAllLowRequested = true;
     } else if (cmd.equalsIgnoreCase("START_SEQUENCE")) {
       startSequenceRequested = true;
-    } else if (cmd.equalsIgnoreCase("NEXT_PIN")) {
+    } else if (cmd.equalsIgnoreCase("NEXT_PIN") && state == STATE_SEQUENCE &&
+               startSequenceRequested && !waitingForPinLow) {
       nextPinRequested = true;
-      stateStartMs = now;
+    } else if (cmd.equalsIgnoreCase("PIN_ADVANCE") &&
+               state == STATE_SEQUENCE && waitingForPinLow) {
+      waitingForPinLow = false;
+      expectedIndex++;
+      nextPinRequestMs = now;
+      if (expectedIndex == NUM_TEST_PINS) {
+        host.println(sequencePassed ? "Master: STAGE — SEQUENCE: ALL OK"
+                                    : "Master: STAGE — SEQUENCE: FAILED");
+        toState(STATE_SUCCESS);
+      }
     } else if (cmd.equalsIgnoreCase("DFU_SELF")) {
+      digitalWrite(LED_PCB_PIN, LOW);
       enterSerialDfu();
     } else if (cmd.equalsIgnoreCase("FLASH") || cmd.equalsIgnoreCase("DFU")) {
+      digitalWrite(LED_PCB_PIN, LOW);
       enterFlashMode();
     }
   }
@@ -155,7 +172,12 @@ void loop() {
     lastButtonEdgeMs = now;
     lastButtonState = btn;
   }
-  bool pressed = (btn == LOW) && (now - lastButtonEdgeMs > DEBOUNCE_MS);
+  if (btn != stableButtonState && now - lastButtonEdgeMs >= DEBOUNCE_MS) {
+    stableButtonState = btn;
+    if (btn == LOW &&
+        (state == STATE_WAIT_BUTTON || state == STATE_SUCCESS || state == STATE_FAIL))
+      host.println("Master: BUTTON_PRESSED");
+  }
 
   switch (state) {
   case STATE_HANDSHAKE: {
@@ -173,14 +195,9 @@ void loop() {
       lastBlinkMs = now;
       digitalWrite(LED_STATUS_PIN, !digitalRead(LED_STATUS_PIN));
     }
-    if (pressed) {
-      while (digitalRead(BUTTON_PIN) == LOW) {
-        delay(10);
-      }
-      host.println("Master: BUTTON_PRESSED");
-    }
     if (startRequested) {
       startRequested = false;
+      digitalWrite(LED_PCB_PIN, LOW);
       host.println("Master: START");
       precheckAllHighOk = false;
       precheckAllLowOk = false;
@@ -291,9 +308,11 @@ void loop() {
       startSequenceRequested = false;
       nextPinRequested = false;
       nextPinRequestMs = now;
+      waitingForPinLow = false;
+      sequencePassed = true;
     }
 
-    if (!startSequenceRequested) {
+    if (waitingForPinLow || !startSequenceRequested) {
       break; // Stay in AWAIT until app says start the sequence
     }
 
@@ -307,74 +326,37 @@ void loop() {
       break;
     }
 
-    // NEXT_PIN received: now we check if that pin went high
+    // Target has acknowledged setting the expected pin HIGH.
+    nextPinRequested = false;
+    waitingForPinLow = true;
     int highCount = 0;
-    int lastHighIdx = -1;
     for (int i = 0; i < NUM_TEST_PINS; i++) {
       currentLevels[i] = digitalRead(TEST_PINS[i]);
-      if (currentLevels[i] == HIGH) {
+      if (currentLevels[i] == HIGH)
         highCount++;
-        lastHighIdx = i;
+    }
+    const bool passed = highCount == 1 && currentLevels[expectedIndex] == HIGH;
+    sequencePassed = sequencePassed && passed;
+    host.print("Master: PIN_RESULT ");
+    host.print(TEST_LABELS[expectedIndex]);
+    host.print(" | ");
+    bool first = true;
+    for (int i = 0; i < NUM_TEST_PINS; i++) {
+      if (currentLevels[i] == HIGH) {
+        if (!first)
+          host.print(", ");
+        host.print(TEST_LABELS[i]);
+        first = false;
       }
     }
-
-    if (highCount > 1) {
-      host.print("Master: STAGE — SEQUENCE: ERROR. FAIL_PINS: ");
-      bool first = true;
-      for (int i = 0; i < NUM_TEST_PINS; i++) {
-        if (currentLevels[i] == HIGH) {
-          if (!first)
-            host.print(", ");
-          host.print(TEST_LABELS[i]);
-          first = false;
-        }
-      }
-      host.println();
-      nextPinRequested = false;
-      startSequenceRequested = false;
-      toState(STATE_FAIL);
-      break;
-    }
-
-    if (highCount == 1) {
-      nextPinRequested = false; // consume command
-      host.print("Master: STAGE — SEQUENCE: OK — ");
-      host.println(TEST_LABELS[lastHighIdx]);
-
-      if (lastHighIdx == expectedIndex) {
-        expectedIndex++;
-        // Give Target time to finish its 150 ms pulse before testing the next pin.
-        nextPinRequestMs = now + 170;
-        if (expectedIndex == NUM_TEST_PINS) {
-          host.println("Master: STAGE — SEQUENCE: ALL OK");
-          digitalWrite(LED_STATUS_PIN, HIGH);
-          startSequenceRequested = false;
-          toState(STATE_SUCCESS);
-        }
-      } else {
-        host.print("Master: STAGE — SEQUENCE: ERROR. THE ORDER OF SEQUENCE "
-                     "IS VIOLATED. EXPECTED: ");
-        host.print(TEST_LABELS[expectedIndex]);
-        host.print(", RECEIVED ");
-        host.println(TEST_LABELS[lastHighIdx]);
-        startSequenceRequested = false;
-        toState(STATE_FAIL);
-      }
-    } else {
-      // highCount == 0: wait or timeout
-      if (now - stateStartMs > 5000) { // 5s timeout per pin
-        host.print("Master: STAGE — SEQUENCE: ERROR. TIMEOUT. EXPECTED: ");
-        host.println(TEST_LABELS[expectedIndex]);
-        nextPinRequested = false;
-        startSequenceRequested = false;
-        toState(STATE_FAIL);
-      }
-    }
+    host.println(first ? "none" : "");
   } break;
 
   case STATE_SUCCESS: {
     // Steady LED — success; wait for new button press
-    if (precheckAllHighOk && precheckAllLowOk) {
+    if (precheckAllHighOk && precheckAllLowOk && sequencePassed) {
+      digitalWrite(LED_STATUS_PIN, HIGH);
+      digitalWrite(LED_PCB_PIN, HIGH);
       host.println("Master: STAGE — SUCCESS: OK");
       toState(STATE_WAIT_BUTTON);
     } else {
@@ -385,6 +367,7 @@ void loop() {
   case STATE_FAIL: {
     // Fast blinking — failure; wait for button
     if (!beginFailPrinted) {
+      digitalWrite(LED_PCB_PIN, LOW);
       host.println("Master: FAIL");
       beginFailPrinted = true;
     }
@@ -392,13 +375,9 @@ void loop() {
       lastBlinkMs = now;
       digitalWrite(LED_STATUS_PIN, !digitalRead(LED_STATUS_PIN));
     }
-    if (pressed || startRequested) {
-      if (pressed) {
-        while (digitalRead(BUTTON_PIN) == LOW) {
-          delay(10);
-        }
-      }
+    if (startRequested) {
       startRequested = false;
+      digitalWrite(LED_PCB_PIN, LOW);
       host.println("Master: START");
       // pulseReset();
       expectedIndex = 0;

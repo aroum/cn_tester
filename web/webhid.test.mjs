@@ -5,8 +5,8 @@ import { runInNewContext } from 'node:vm';
 
 const html = readFileSync(process.env.TESTER_HTML || new URL('./index.html', import.meta.url), 'utf8');
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
-const { ReportReader, Tester, sendCommand, DfuAcks, dfuFrame, dfuWords, flashDfu, unpackFirmware, TARGET_IMAGE, TARGET_INIT, MASTER_IMAGE, MASTER_INIT } = runInNewContext(
-  script + '\n({ ReportReader, Tester, sendCommand, DfuAcks, dfuFrame, dfuWords, flashDfu, unpackFirmware, TARGET_IMAGE, TARGET_INIT, MASTER_IMAGE, MASTER_INIT })',
+const { ReportReader, Tester, sendCommand, DfuAcks, dfuFrame, dfuWords, flashDfu, unpackFirmware, readFirmwareVersion, newDfuPort, PROTOCOL_VERSION, TARGET_IMAGE, TARGET_INIT, MASTER_IMAGE, MASTER_INIT } = runInNewContext(
+  script + '\n({ ReportReader, Tester, sendCommand, DfuAcks, dfuFrame, dfuWords, flashDfu, unpackFirmware, readFirmwareVersion, newDfuPort, PROTOCOL_VERSION, TARGET_IMAGE, TARGET_INIT, MASTER_IMAGE, MASTER_INIT })',
   { TextEncoder, TextDecoder, setTimeout, clearTimeout, atob, Blob, Response, DecompressionStream }
 );
 
@@ -15,6 +15,16 @@ function input(bytes, reportId = 0) {
   buffer.set(bytes, 1);
   return { reportId, data: new DataView(buffer.buffer, 1, 64) };
 }
+
+test('parses firmware revision and protocol only for the expected board', () => {
+  const revision = 'a'.repeat(40);
+  const version = readFirmwareVersion('master', `Master: VERSION 1 ${revision}-dirty`);
+  assert.equal(version.protocol, PROTOCOL_VERSION);
+  assert.equal(version.commit, revision + '-dirty');
+  assert.equal(readFirmwareVersion('target', `Master: VERSION 1 ${revision}`), null);
+  assert.equal(readFirmwareVersion('target', 'Target: READY'), null);
+  assert.equal(readFirmwareVersion('target', 'Target: VERSION 999 unknown').protocol, 999);
+});
 
 test('encodes a zero-padded output report with no report ID', async () => {
   let report;
@@ -68,16 +78,41 @@ test('runs the full test, waits for Target levels and deduplicates pin requests'
     ['target', 'START_SEQUENCE'], ['master', 'START_SEQUENCE']
   ]);
   await masterStage(tester, 'SEQUENCE', 'AWAIT_PIN — P0_13(VCC)');
-  assert.deepEqual(commands.slice(-2), [['master', 'NEXT_PIN'], ['target', 'NEXT_PIN']]);
+  assert.deepEqual(commands.at(-1), ['target', 'NEXT_PIN']);
   const count = commands.length;
   await masterStage(tester, 'SEQUENCE', 'AWAIT_PIN — P0_13(VCC)');
   assert.equal(commands.length, count);
-  await masterStage(tester, 'SEQUENCE', 'OK — P0_13(VCC)');
+  await tester.receive('target', 'Target: PIN_HIGH');
+  assert.deepEqual(commands.at(-1), ['master', 'NEXT_PIN']);
+  await tester.receive('master', 'Master: PIN_RESULT P0_13(VCC) | P0_13(VCC)');
+  assert.equal(tester.pinResults[0].passed, true);
+  assert.deepEqual(commands.at(-1), ['target', 'PIN_LOW']);
+  await tester.receive('target', 'Target: PIN_LOW');
+  assert.deepEqual(commands.at(-1), ['master', 'PIN_ADVANCE']);
   await masterStage(tester, 'SEQUENCE', 'AWAIT_PIN — P0_31');
-  assert.equal(commands.length, count + 2);
+  assert.deepEqual(commands.at(-1), ['target', 'NEXT_PIN']);
   await masterStage(tester, 'SEQUENCE', 'ALL OK');
   await masterStage(tester, 'SUCCESS', 'OK');
   assert.equal(tester.state, 'pass');
+});
+
+test('records opens and extra HIGH pins, then advances to the next pin', async t => {
+  const {tester, commands} = await readyTester(t);
+  await tester.start();
+  for (const [expected, actual] of [['P0_31', 'none'], ['P0_29', 'P0_29, P0_02']]) {
+    await masterStage(tester, 'SEQUENCE', 'AWAIT_PIN — ' + expected);
+    await tester.receive('target', 'Target: PIN_HIGH');
+    await tester.receive('master', `Master: PIN_RESULT ${expected} | ${actual}`);
+    assert.deepEqual(commands.at(-1), ['target', 'PIN_LOW']);
+    await tester.receive('target', 'Target: PIN_LOW');
+    assert.deepEqual(commands.at(-1), ['master', 'PIN_ADVANCE']);
+  }
+  assert.deepEqual([...tester.pins], ['P0.31', 'P0.29', 'P0.02']);
+  assert.equal(tester.pinResults.length, 2);
+  assert(tester.pinResults.every(result => !result.passed));
+  await masterStage(tester, 'SEQUENCE', 'FAILED');
+  await tester.receive('master', 'Master: FAIL');
+  assert.equal(tester.state, 'fail');
 });
 
 test('retains failed pins and stage results through completion', async t => {
@@ -126,7 +161,10 @@ for (const [role, image, metadata] of [
 ]) {
   test(`streams the embedded ${role} image with init, data and final acknowledgement`, async () => {
     const [firmware, init] = await Promise.all([image, metadata].map(unpackFirmware));
-    assert(firmware.length > 0);
+    const announcement = Buffer.from(firmware).toString('latin1')
+      .match(new RegExp(`${role}: VERSION [0-9]+ (?:[a-f0-9]{40}(?:-dirty)?|unknown)`));
+    assert(announcement, 'Missing firmware version announcement');
+    assert.equal(readFirmwareVersion(role.toLowerCase(), announcement[0]).protocol, PROTOCOL_VERSION);
     const payloads = [];
     let receive;
     let closed = false;
@@ -166,6 +204,18 @@ for (const [role, image, metadata] of [
     assert.equal(closed, true);
   });
 }
+
+test('auto-selects only an unambiguous new authorized DFU port', () => {
+  const port = (connected = true, usbProductId = 0x00b3) => ({
+    connected, getInfo: () => ({usbVendorId: 0x239a, usbProductId})
+  });
+  const existing = port();
+  const candidate = port();
+  const baseline = new Set([existing]);
+  assert.equal(newDfuPort([existing, port(false), port(true, 0x8029)], baseline), null);
+  assert.equal(newDfuPort([existing, candidate], baseline), candidate);
+  assert.equal(newDfuPort([existing, candidate, port()], baseline), null);
+});
 
 test('rejects a different USB device or a corrupt image before opening the port', async () => {
   await assert.rejects(flashDfu({getInfo: () => ({usbVendorId: 0x239a, usbProductId: 0x8029})},

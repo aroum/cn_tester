@@ -3,6 +3,11 @@
 #include <Adafruit_TinyUSB.h>
 #include <Arduino.h>
 
+#define TESTER_PROTOCOL "1"
+#ifndef TESTER_BUILD_REVISION
+#define TESTER_BUILD_REVISION "unknown"
+#endif
+
 class TesterHid : public Print {
 public:
   TesterHid(uint8_t usage, const char *productName) : productName(productName) {
