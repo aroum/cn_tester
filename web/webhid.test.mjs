@@ -121,8 +121,8 @@ test('matches the adafruit-nrfutil HCI start packet and parses fragmented ACKs',
 });
 
 for (const [role, image, metadata, size] of [
-  ['Target', TARGET_IMAGE, TARGET_INIT, 60064],
-  ['Master', MASTER_IMAGE, MASTER_INIT, 62924]
+  ['Target', TARGET_IMAGE, TARGET_INIT, 59880],
+  ['Master', MASTER_IMAGE, MASTER_INIT, 62812]
 ]) {
   test(`streams the embedded ${role} image with init, data and final acknowledgement`, async () => {
     const [firmware, init] = await Promise.all([image, metadata].map(unpackFirmware));

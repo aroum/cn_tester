@@ -13,7 +13,7 @@
 #include <MiniShell.h>
 #include "../../common/tester_hid.h"
 
-TesterHid host(2);
+TesterHid host(2, "c!n tester Target");
 
 #define LED_STATUS_PIN P0_15 // status LED
 #define VCC_CTRL_PIN P0_13   // Target controls external power
@@ -41,13 +41,6 @@ void setAll(int level) {
 
 void setup() {
   host.begin();
-  Serial.begin(115200);
-#if defined(USBCON)
-  unsigned long t0 = millis();
-  while (!Serial && (millis() - t0) < 3000) {
-    delay(10);
-  }
-#endif
 
   pinMode(LED_STATUS_PIN, OUTPUT);
   digitalWrite(LED_STATUS_PIN, LOW);

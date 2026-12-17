@@ -4,7 +4,7 @@
 #include <MiniShell.h>
 #include "../../common/tester_hid.h"
 
-TesterHid host(1);
+TesterHid host(1, "c!n tester Master");
 
 // --- Special pins ---
 #define LED_STATUS_PIN P0_15
@@ -46,6 +46,7 @@ const unsigned long DEBOUNCE_MS = 50;
 // --- State variables ---
 TestState state = STATE_HANDSHAKE;
 unsigned long stateStartMs = 0;
+unsigned long nextPinRequestMs = 0;
 unsigned long lastBlinkMs = 0;
 unsigned long lastButtonEdgeMs = 0;
 bool lastButtonState = HIGH; // INPUT_PULLUP
@@ -53,7 +54,7 @@ int expectedIndex = 0;
 bool pinWasHigh[NUM_TEST_PINS];
 bool precheckAllHighOk = false;
 bool precheckAllLowOk = false;
-bool startRequested = false; // start command via Serial
+bool startRequested = false; // start command from the browser
 bool startAllHighRequested = false;
 bool startAllLowRequested = false;
 bool startSequenceRequested = false;
@@ -73,13 +74,6 @@ void toState(TestState s) {
 // Initialize serial, pins, and state machine. Prints "Master: READY".
 void setup() {
   host.begin();
-  Serial.begin(115200);
-#if defined(USBCON)
-  unsigned long t0 = millis();
-  while (!Serial && (millis() - t0) < 3000) {
-    delay(10);
-  }
-#endif
   pinMode(LED_STATUS_PIN, OUTPUT);
   pinMode(LED_PCB_PIN, OUTPUT);
   pinMode(BUTTON_PIN, INPUT_PULLUP);
@@ -109,7 +103,8 @@ void pulseReset() {
 void enterFlashMode() {
   host.println("Master: FLASH command received.");
   pulseReset();
-  delay(500);
+  // The bootloader waits 500 ms for the second reset.
+  delay(100);
   pulseReset();
 }
 
@@ -120,7 +115,7 @@ void loop() {
   // Create a buffer for the current scan
   int currentLevels[NUM_TEST_PINS];
 
-  // Serial commands
+  // USB HID commands
   String cmd = host.readCommand();
   cmd.trim();
   if (cmd.length()) {
@@ -147,6 +142,8 @@ void loop() {
     } else if (cmd.equalsIgnoreCase("NEXT_PIN")) {
       nextPinRequested = true;
       stateStartMs = now;
+    } else if (cmd.equalsIgnoreCase("DFU_SELF")) {
+      enterSerialDfu();
     } else if (cmd.equalsIgnoreCase("FLASH") || cmd.equalsIgnoreCase("DFU")) {
       enterFlashMode();
     }
@@ -293,6 +290,7 @@ void loop() {
       beginSequencePrinted = true;
       startSequenceRequested = false;
       nextPinRequested = false;
+      nextPinRequestMs = now;
     }
 
     if (!startSequenceRequested) {
@@ -301,11 +299,10 @@ void loop() {
 
     // Inside sequence: wait for NEXT_PIN command for each pin
     if (!nextPinRequested) {
-      static unsigned long lastAwaitPrint = 0;
-      if (now - lastAwaitPrint > 500) {
+      if (static_cast<int32_t>(now - nextPinRequestMs) >= 0) {
         host.print("Master: STAGE — SEQUENCE: AWAIT_PIN — ");
         host.println(TEST_LABELS[expectedIndex]);
-        lastAwaitPrint = now;
+        nextPinRequestMs = now + 500;
       }
       break;
     }
@@ -346,6 +343,8 @@ void loop() {
 
       if (lastHighIdx == expectedIndex) {
         expectedIndex++;
+        // Give Target time to finish its 150 ms pulse before testing the next pin.
+        nextPinRequestMs = now + 170;
         if (expectedIndex == NUM_TEST_PINS) {
           host.println("Master: STAGE — SEQUENCE: ALL OK");
           digitalWrite(LED_STATUS_PIN, HIGH);

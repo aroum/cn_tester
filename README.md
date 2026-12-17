@@ -267,11 +267,11 @@ Compilation & Testing: [@Rowb](https://github.com/Rowb), [@turtle-bazon](https:/
 
 For USB access, open [web/index.html](web/index.html) directly in desktop Chrome or Edge. The HTML contains the interface and both firmware images. It runs from disk without a web server, network access, or an installed `adafruit-nrfutil`.
 
-1. Click **Flash Master**, double-tap reset on the Master, then click **Select Master DFU port** and authorize the Master bootloader port. Keep the Target out of DFU while flashing the Master.
-2. Connect Master over HID. To install the Target firmware, click **Flash Target** or **Flash Target & Run**. Once Target is in DFU mode, click **Select Target DFU port** and authorize the nice!nano bootloader port. The page sends the embedded firmware using Adafruit serial DFU over Web Serial.
-3. If Chrome asks for a new HID grant after flashing, use **Connect Target**. **Flash Target & Run** starts testing after Target reconnects. Once both indicators are green, **Run Test** and the Master hardware button also start tests.
-4. Click USB on the pinout to view the Master and Target logs.
+1. Click **Flash Master**, then **Select Master DFU port**. For first-time setup, double-tap Reset on Master before selecting its DFU port. Keep Target out of DFU while flashing Master.
+2. Click **Connect** beside Master to grant Raw HID access. To install the Target firmware, click **Flash Target** or **Flash Target & Run**. Once Target is in DFU mode, click **Select Target DFU port** and authorize the nice!nano bootloader port. The page sends the embedded firmware using Adafruit serial DFU over Web Serial.
+3. Click **Connect** beside Target to grant Raw HID access. **Flash Target & Run** starts testing after Target reconnects. Once both indicators are green, **Run Test** and the Master hardware button also start tests.
+4. Click **Console** next to **Flash Master** or **USB** on the pinout to show the Master and Target logs below the tester.
 
-The serial DFU chooser targets the nice!nano bootloader USB ID `239a:00b3`. If your bootloader exposes a different USB ID, use the standalone flashing instructions for that board.
+Normal testing uses Raw HID on both boards. Web Serial is used for flashing in DFU mode. The serial DFU chooser targets the nice!nano bootloader USB ID `239a:00b3`. If your bootloader exposes a different USB ID, use the standalone flashing instructions for that board.
 
 Run the HID and DFU tests with `node --test web/webhid.test.mjs`.

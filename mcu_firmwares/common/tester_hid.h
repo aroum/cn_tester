@@ -5,7 +5,7 @@
 
 class TesterHid : public Print {
 public:
-  explicit TesterHid(uint8_t usage) {
+  TesterHid(uint8_t usage, const char *productName) : productName(productName) {
     const uint8_t descriptor[] = {
         0x06, 0x42, 0xff, // Vendor-defined usage page 0xff42
         0x09, usage, 0xa1, 0x01,
@@ -18,11 +18,18 @@ public:
   }
 
   void begin() {
+    // The Arduino core starts USB with CDC. Re-enumerate with only Raw HID.
+    TinyUSBDevice.detach();
+    TinyUSBDevice.clearConfiguration();
+    TinyUSBDevice.setProductDescriptor(productName);
     hid.setReportDescriptor(reportDescriptor, sizeof(reportDescriptor));
     hid.enableOutEndpoint(true);
     hid.setPollInterval(2);
     hid.setReportCallback(nullptr, receive);
-    hid.begin();
+    if (hid.begin()) {
+      delay(20);
+      TinyUSBDevice.attach();
+    }
   }
 
   String readCommand() {
@@ -32,14 +39,10 @@ public:
       __atomic_store_n(&readIndex, (tail + 1) % queueSize, __ATOMIC_RELEASE);
       return command;
     }
-    if (Serial.available())
-      return Serial.readStringUntil('\n');
     return String();
   }
 
   size_t write(uint8_t byte) override {
-    if (Serial)
-      Serial.write(byte);
     if (!TinyUSBDevice.mounted()) {
       used = 0;
       return 1;
@@ -60,6 +63,7 @@ private:
   static constexpr uint8_t reportSize = 64;
   static constexpr uint8_t queueSize = 4;
   Adafruit_USBD_HID hid;
+  const char *productName;
   uint8_t reportDescriptor[25];
   uint8_t output[reportSize] = {};
   uint8_t used = 0;
