@@ -33,6 +33,13 @@ Essentially, the PCB represents a direct connection of the pins of the two micro
 
 All communication between the web application and the MCUs is conducted over USB Raw HID, while firmware flashing uses Adafruit serial DFU over Web Serial.
 
+### Quick Start
+
+1. Open [https://aroum.github.io/cn_tester/](https://aroum.github.io/cn_tester/) in desktop Chrome or Edge (or download the standalone HTML from [Releases](https://github.com/aroum/cn_tester/releases/)).
+2. Click **Flash Master**, select the Master DFU port, and then click **Connect** beside **Master**.
+3. Insert the Target MCU, click **Flash & Run**, select the Target DFU port when prompted, and click **Connect** beside **Target** after flashing.
+4. Check the test results on the pinout and **Pin results** table. If anything goes wrong, open **Console** to inspect the Master and Target logs.
+
 ## Testing Process Details
 
 The system is designed for quick, repeatable functional checks. The Master MCU and the Target MCU communicate over dedicated lines to perform the tests.
