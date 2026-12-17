@@ -217,6 +217,25 @@ test('auto-selects only an unambiguous new authorized DFU port', () => {
   assert.equal(newDfuPort([existing, candidate, port()], baseline), null);
 });
 
+test('rejects a stalled DFU write instead of hanging', async () => {
+  const firmware = await unpackFirmware(TARGET_IMAGE);
+  const init = await unpackFirmware(TARGET_INIT);
+  let closed = false;
+  const port = {
+    getInfo: () => ({usbVendorId: 0x239a, usbProductId: 0x00b3}),
+    async open() {},
+    async setSignals() {},
+    async close() { closed = true; },
+    readable: new ReadableStream({start() {}}),
+    writable: new WritableStream({write() { return new Promise(() => {}); }})
+  };
+  await assert.rejects(
+    flashDfu(port, firmware, init, () => {}, async () => {}, 25),
+    /DFU write timed out/
+  );
+  assert.equal(closed, true);
+});
+
 test('rejects a different USB device or a corrupt image before opening the port', async () => {
   await assert.rejects(flashDfu({getInfo: () => ({usbVendorId: 0x239a, usbProductId: 0x8029})},
     new Uint8Array(4), new Uint8Array(14)), /Select the nice!nano DFU port/);
