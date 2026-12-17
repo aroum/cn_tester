@@ -2,6 +2,9 @@
 #include <Adafruit_TinyUSB.h>
 #include <Arduino.h>
 #include <MiniShell.h>
+#include "../../common/tester_hid.h"
+
+TesterHid host(1);
 
 // --- Special pins ---
 #define LED_STATUS_PIN P0_15
@@ -69,6 +72,7 @@ void toState(TestState s) {
 
 // Initialize serial, pins, and state machine. Prints "Master: READY".
 void setup() {
+  host.begin();
   Serial.begin(115200);
 #if defined(USBCON)
   unsigned long t0 = millis();
@@ -95,7 +99,7 @@ void setup() {
 
 // Pulse reset line low-high to reset Target (100 ms low)
 void pulseReset() {
-  Serial.println("Master: SENT RESET");
+  host.println("Master: SENT RESET");
   digitalWrite(RESET_SENDER_PIN, LOW); // drive LOW
   delay(100);                          // pulse duration
   digitalWrite(RESET_SENDER_PIN, HIGH);
@@ -103,7 +107,7 @@ void pulseReset() {
 
 // Enter DFU mode: double reset pulse. Used by FLASH/DFU command.
 void enterFlashMode() {
-  Serial.println("Master: FLASH command received.");
+  host.println("Master: FLASH command received.");
   pulseReset();
   delay(500);
   pulseReset();
@@ -117,19 +121,23 @@ void loop() {
   int currentLevels[NUM_TEST_PINS];
 
   // Serial commands
-  if (Serial.available()) {
-    String cmd = Serial.readStringUntil('\n');
-    cmd.trim();
-    if (cmd.equalsIgnoreCase("INIT")) {
+  String cmd = host.readCommand();
+  cmd.trim();
+  if (cmd.length()) {
+    if (cmd.equalsIgnoreCase("SYNC")) {
+      startRequested = false;
+      toState(STATE_WAIT_BUTTON);
+      host.println("Master: READY");
+    } else if (cmd.equalsIgnoreCase("INIT")) {
       if (state == STATE_HANDSHAKE || state == STATE_WAIT_BUTTON ||
           state == STATE_FAIL || state == STATE_SUCCESS) {
         // pulseReset();
-        Serial.println("Master: READY");
+        host.println("Master: READY");
         toState(STATE_WAIT_BUTTON);
       }
     } else if (cmd.equalsIgnoreCase("START")) {
       startRequested = true;
-      Serial.println("Master: START command received.");
+      host.println("Master: START command received.");
     } else if (cmd.equalsIgnoreCase("START_ALL_HIGH")) {
       startAllHighRequested = true;
     } else if (cmd.equalsIgnoreCase("START_ALL_LOW")) {
@@ -138,6 +146,7 @@ void loop() {
       startSequenceRequested = true;
     } else if (cmd.equalsIgnoreCase("NEXT_PIN")) {
       nextPinRequested = true;
+      stateStartMs = now;
     } else if (cmd.equalsIgnoreCase("FLASH") || cmd.equalsIgnoreCase("DFU")) {
       enterFlashMode();
     }
@@ -154,7 +163,7 @@ void loop() {
   switch (state) {
   case STATE_HANDSHAKE: {
     if (now - lastBlinkMs >= 200) {
-      Serial.println("Hello! I am Master!");
+      host.println("Hello! I am Master!");
       lastBlinkMs = now;
       digitalWrite(LED_STATUS_PIN, !digitalRead(LED_STATUS_PIN));
     }
@@ -163,7 +172,7 @@ void loop() {
   case STATE_WAIT_BUTTON: {
     // Blinking indicates idle; awaiting button or START command
     if (now - lastBlinkMs >= 500) {
-      Serial.println("Master: STAGE — IDLE: OK");
+      host.println("Master: STAGE — IDLE: OK");
       lastBlinkMs = now;
       digitalWrite(LED_STATUS_PIN, !digitalRead(LED_STATUS_PIN));
     }
@@ -171,11 +180,11 @@ void loop() {
       while (digitalRead(BUTTON_PIN) == LOW) {
         delay(10);
       }
-      Serial.println("Master: BUTTON_PRESSED");
+      host.println("Master: BUTTON_PRESSED");
     }
     if (startRequested) {
       startRequested = false;
-      Serial.println("Master: START");
+      host.println("Master: START");
       precheckAllHighOk = false;
       precheckAllLowOk = false;
       expectedIndex = 0;
@@ -198,13 +207,13 @@ void loop() {
   case STATE_WAIT_ALL_HIGH: {
     // Require: all dynamic lines HIGH (including VCC as a regular line)
     if (!beginAllHighPrinted) {
-      Serial.println("Master: STAGE — ALL_HIGH: AWAIT");
+      host.println("Master: STAGE — ALL_HIGH: AWAIT");
       beginAllHighPrinted = true;
     }
 
     if (startAllHighRequested) {
       startAllHighRequested = false;
-      Serial.println("Master: STAGE — ALL_HIGH: BEGIN");
+      host.println("Master: STAGE — ALL_HIGH: BEGIN");
 
       bool allHigh = true;
       for (int i = 0; i < NUM_TEST_PINS; i++) {
@@ -214,22 +223,22 @@ void loop() {
       }
 
       if (allHigh) {
-        Serial.println("Master: STAGE — ALL_HIGH: OK");
+        host.println("Master: STAGE — ALL_HIGH: OK");
         precheckAllHighOk = true;
         beginAllLowPrinted = false;
         toState(STATE_WAIT_ALL_LOW);
       } else {
-        Serial.print("Master: STAGE — ALL_HIGH: ERROR. LOW_PINS: ");
+        host.print("Master: STAGE — ALL_HIGH: ERROR. LOW_PINS: ");
         bool first = true;
         for (int i = 0; i < NUM_TEST_PINS; i++) {
           if (currentLevels[i] == LOW) {
             if (!first)
-              Serial.print(", ");
-            Serial.print(TEST_LABELS[i]);
+              host.print(", ");
+            host.print(TEST_LABELS[i]);
             first = false;
           }
         }
-        Serial.println();
+        host.println();
         beginAllLowPrinted = false;
         toState(STATE_WAIT_ALL_LOW); // continue test regardless
       }
@@ -239,13 +248,13 @@ void loop() {
   case STATE_WAIT_ALL_LOW: {
     // Require: all dynamic lines LOW (including VCC as a regular line)
     if (!beginAllLowPrinted) {
-      Serial.println("Master: STAGE — ALL_LOW: AWAIT");
+      host.println("Master: STAGE — ALL_LOW: AWAIT");
       beginAllLowPrinted = true;
     }
 
     if (startAllLowRequested) {
       startAllLowRequested = false;
-      Serial.println("Master: STAGE — ALL_LOW: BEGIN");
+      host.println("Master: STAGE — ALL_LOW: BEGIN");
 
       bool allLow = true;
       for (int i = 0; i < NUM_TEST_PINS; i++) {
@@ -255,22 +264,22 @@ void loop() {
       }
 
       if (allLow) {
-        Serial.println("Master: STAGE — ALL_LOW: OK");
+        host.println("Master: STAGE — ALL_LOW: OK");
         precheckAllLowOk = true;
         beginSequencePrinted = false;
         toState(STATE_SEQUENCE);
       } else {
-        Serial.print("Master: STAGE — ALL_LOW: ERROR. HIGH_PINS: ");
+        host.print("Master: STAGE — ALL_LOW: ERROR. HIGH_PINS: ");
         bool first = true;
         for (int i = 0; i < NUM_TEST_PINS; i++) {
           if (currentLevels[i] == HIGH) {
             if (!first)
-              Serial.print(", ");
-            Serial.print(TEST_LABELS[i]);
+              host.print(", ");
+            host.print(TEST_LABELS[i]);
             first = false;
           }
         }
-        Serial.println();
+        host.println();
         beginSequencePrinted = false;
         toState(STATE_SEQUENCE); // continue test regardless
       }
@@ -280,7 +289,7 @@ void loop() {
   case STATE_SEQUENCE: {
     // Ensure exactly one pin goes HIGH at a time, in strict order
     if (!beginSequencePrinted) {
-      Serial.println("Master: STAGE — SEQUENCE: AWAIT");
+      host.println("Master: STAGE — SEQUENCE: AWAIT");
       beginSequencePrinted = true;
       startSequenceRequested = false;
       nextPinRequested = false;
@@ -294,8 +303,8 @@ void loop() {
     if (!nextPinRequested) {
       static unsigned long lastAwaitPrint = 0;
       if (now - lastAwaitPrint > 500) {
-        Serial.print("Master: STAGE — SEQUENCE: AWAIT_PIN — ");
-        Serial.println(TEST_LABELS[expectedIndex]);
+        host.print("Master: STAGE — SEQUENCE: AWAIT_PIN — ");
+        host.println(TEST_LABELS[expectedIndex]);
         lastAwaitPrint = now;
       }
       break;
@@ -313,17 +322,17 @@ void loop() {
     }
 
     if (highCount > 1) {
-      Serial.print("Master: STAGE — SEQUENCE: ERROR. FAIL_PINS: ");
+      host.print("Master: STAGE — SEQUENCE: ERROR. FAIL_PINS: ");
       bool first = true;
       for (int i = 0; i < NUM_TEST_PINS; i++) {
         if (currentLevels[i] == HIGH) {
           if (!first)
-            Serial.print(", ");
-          Serial.print(TEST_LABELS[i]);
+            host.print(", ");
+          host.print(TEST_LABELS[i]);
           first = false;
         }
       }
-      Serial.println();
+      host.println();
       nextPinRequested = false;
       startSequenceRequested = false;
       toState(STATE_FAIL);
@@ -332,31 +341,31 @@ void loop() {
 
     if (highCount == 1) {
       nextPinRequested = false; // consume command
-      Serial.print("Master: STAGE — SEQUENCE: OK — ");
-      Serial.println(TEST_LABELS[lastHighIdx]);
+      host.print("Master: STAGE — SEQUENCE: OK — ");
+      host.println(TEST_LABELS[lastHighIdx]);
 
       if (lastHighIdx == expectedIndex) {
         expectedIndex++;
         if (expectedIndex == NUM_TEST_PINS) {
-          Serial.println("Master: STAGE — SEQUENCE: ALL OK");
+          host.println("Master: STAGE — SEQUENCE: ALL OK");
           digitalWrite(LED_STATUS_PIN, HIGH);
           startSequenceRequested = false;
           toState(STATE_SUCCESS);
         }
       } else {
-        Serial.print("Master: STAGE — SEQUENCE: ERROR. THE ORDER OF SEQUENCE "
+        host.print("Master: STAGE — SEQUENCE: ERROR. THE ORDER OF SEQUENCE "
                      "IS VIOLATED. EXPECTED: ");
-        Serial.print(TEST_LABELS[expectedIndex]);
-        Serial.print(", RECEIVED ");
-        Serial.println(TEST_LABELS[lastHighIdx]);
+        host.print(TEST_LABELS[expectedIndex]);
+        host.print(", RECEIVED ");
+        host.println(TEST_LABELS[lastHighIdx]);
         startSequenceRequested = false;
         toState(STATE_FAIL);
       }
     } else {
       // highCount == 0: wait or timeout
       if (now - stateStartMs > 5000) { // 5s timeout per pin
-        Serial.print("Master: STAGE — SEQUENCE: ERROR. TIMEOUT. EXPECTED: ");
-        Serial.println(TEST_LABELS[expectedIndex]);
+        host.print("Master: STAGE — SEQUENCE: ERROR. TIMEOUT. EXPECTED: ");
+        host.println(TEST_LABELS[expectedIndex]);
         nextPinRequested = false;
         startSequenceRequested = false;
         toState(STATE_FAIL);
@@ -366,14 +375,18 @@ void loop() {
 
   case STATE_SUCCESS: {
     // Steady LED — success; wait for new button press
-    Serial.print("Master: STAGE — SUCCESS: OK\n");
-    toState(STATE_WAIT_BUTTON);
+    if (precheckAllHighOk && precheckAllLowOk) {
+      host.println("Master: STAGE — SUCCESS: OK");
+      toState(STATE_WAIT_BUTTON);
+    } else {
+      toState(STATE_FAIL);
+    }
   } break;
 
   case STATE_FAIL: {
     // Fast blinking — failure; wait for button
     if (!beginFailPrinted) {
-      Serial.println("Master: FAIL");
+      host.println("Master: FAIL");
       beginFailPrinted = true;
     }
     if (now - lastBlinkMs >= 150) {
@@ -387,7 +400,7 @@ void loop() {
         }
       }
       startRequested = false;
-      Serial.println("Master: START");
+      host.println("Master: START");
       // pulseReset();
       expectedIndex = 0;
       for (int i = 0; i < NUM_TEST_PINS; i++)

@@ -11,6 +11,9 @@
 #include <Adafruit_TinyUSB.h>
 #include <Arduino.h>
 #include <MiniShell.h>
+#include "../../common/tester_hid.h"
+
+TesterHid host(2);
 
 #define LED_STATUS_PIN P0_15 // status LED
 #define VCC_CTRL_PIN P0_13   // Target controls external power
@@ -37,6 +40,7 @@ void setAll(int level) {
 }
 
 void setup() {
+  host.begin();
   Serial.begin(115200);
 #if defined(USBCON)
   unsigned long t0 = millis();
@@ -61,29 +65,31 @@ void loop() {
   unsigned long now = millis();
   static int seqIndex = 0;
 
-  if (Serial.available()) {
-    String cmd = Serial.readStringUntil('\n');
-    cmd.trim();
+  String cmd = host.readCommand();
+  cmd.trim();
+  if (cmd.length()) {
 
     if (cmd.equalsIgnoreCase("INIT")) {
       state = STATE_IDLE;
-      Serial.println("Target: READY");
+      setAll(LOW);
+      seqIndex = 0;
+      host.println("Target: READY");
       digitalWrite(LED_STATUS_PIN, LOW);
     } else if (cmd.equalsIgnoreCase("START_ALL_HIGH")) {
       state = STATE_IDLE; // auto-transition if INIT was missed
-      Serial.println("Target: STAGE — ALL_HIGH: BEGIN");
+      host.println("Target: STAGE — ALL_HIGH: BEGIN");
       setAll(HIGH);
       digitalWrite(LED_STATUS_PIN, HIGH);
-      Serial.println("Target: STAGE — ALL_HIGH: OK");
+      host.println("Target: STAGE — ALL_HIGH: OK");
     } else if (cmd.equalsIgnoreCase("START_ALL_LOW")) {
       state = STATE_IDLE;
-      Serial.println("Target: STAGE — ALL_LOW: BEGIN");
+      host.println("Target: STAGE — ALL_LOW: BEGIN");
       setAll(LOW);
       digitalWrite(LED_STATUS_PIN, LOW);
-      Serial.println("Target: STAGE — ALL_LOW: OK");
+      host.println("Target: STAGE — ALL_LOW: OK");
     } else if (cmd.equalsIgnoreCase("START_SEQUENCE")) {
       state = STATE_IDLE;
-      Serial.println("Target: STAGE — SEQUENCE: BEGIN");
+      host.println("Target: STAGE — SEQUENCE: BEGIN");
       seqIndex = 0;
     } else if (cmd.equalsIgnoreCase("NEXT_PIN")) {
       state = STATE_IDLE;
@@ -93,7 +99,7 @@ void loop() {
         digitalWrite(TEST_PINS[seqIndex], LOW);
         seqIndex++;
         if (seqIndex == NUM_TEST_PINS) {
-          Serial.println("Target: STAGE — SEQUENCE: ALL OK");
+          host.println("Target: STAGE — SEQUENCE: ALL OK");
         }
       }
     }
@@ -101,14 +107,14 @@ void loop() {
 
   if (state == STATE_HANDSHAKE) {
     if (now - lastBlinkMs >= 200) {
-      Serial.println("Hello! I am Target!");
+      host.println("Hello! I am Target!");
       lastBlinkMs = now;
       digitalWrite(LED_STATUS_PIN, !digitalRead(LED_STATUS_PIN));
     }
   } else {
     // Heartbeat
     if (now - lastBlinkMs >= 500) {
-      Serial.println("Target: STAGE — IDLE: OK");
+      host.println("Target: STAGE — IDLE: OK");
       lastBlinkMs = now;
     }
   }
