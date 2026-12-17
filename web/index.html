@@ -757,6 +757,13 @@ function mount(hid, serial) {
 
   async function connect(role) {
     selecting = true;
+    if (flashing?.phase === 'reboot' && flashing.role === role) {
+      clearTimeout(flashing.timeout);
+      const {name} = flashing;
+      flashing.timeout = setTimeout(() => cancelFlash(tester.ready[role]
+        ? 'Target updated. Reconnect Master to run the test.'
+        : `Firmware transferred. ${name} did not reconnect.`), 60000);
+    }
     render();
     try {
       if (!role) {
@@ -778,7 +785,9 @@ function mount(hid, serial) {
         }
       }
     } catch (error) {
-      tester.status = error.message;
+      tester.status = error.name === 'SecurityError'
+        ? `Click Connect next to ${role === 'master' ? 'Master' : 'Target'}.`
+        : error.message;
     } finally {
       selecting = false;
       render();
@@ -816,7 +825,7 @@ function mount(hid, serial) {
         await sendTo('master', role === 'master' ? 'DFU_SELF' : 'FLASH');
       }
       if (existing) {
-        const deadline = performance.now() + 5000;
+        const deadline = performance.now() + 1800;
         while (flashing === operation && performance.now() < deadline) {
           const ports = await serial.getPorts().catch(() => []);
           if (flashing !== operation) return;
@@ -833,6 +842,7 @@ function mount(hid, serial) {
         ? 'Select the Master DFU port. If it does not appear, double-tap Reset on Master.'
         : 'Select the Target DFU port to continue.';
       render();
+      await selectDfu();
     } catch (error) {
       if (flashing === operation) cancelFlash(error.message);
     }
@@ -856,7 +866,7 @@ function mount(hid, serial) {
       if (flashing === operation) await uploadDfu(operation, port);
     } catch (error) {
       if (flashing !== operation) return;
-      if (error.name === 'NotFoundError' && operation.phase === 'dfu') {
+      if ((error.name === 'NotFoundError' || error.name === 'SecurityError') && operation.phase === 'dfu') {
         tester.status = `Select the ${operation.name} DFU port to continue.`;
         render();
       } else {
@@ -878,18 +888,50 @@ function mount(hid, serial) {
       render();
       const assets = role === 'master' ? [MASTER_IMAGE, MASTER_INIT] : [TARGET_IMAGE, TARGET_INIT];
       const [firmware, init] = await Promise.all(assets.map(unpackFirmware));
-      await flashDfu(port, firmware, init, percent => {
-        operation.percent = percent;
-        tester.status = `Writing ${name} firmware · ${percent}%`;
-        render();
-      });
+      const maxAttempts = role === 'target' && devices.master ? 3 : 1;
+      let activePort = port;
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await flashDfu(activePort, firmware, init, percent => {
+            operation.percent = percent;
+            tester.status = `Writing ${name} firmware · ${percent}%`;
+            render();
+          });
+          break;
+        } catch (error) {
+          if (attempt >= maxAttempts || !devices.master || flashing !== operation) throw error;
+          operation.percent = 0;
+          tester.status = `Resetting ${name} for retry (${attempt + 1}/${maxAttempts})…`;
+          render();
+          await sendTo('master', 'FLASH');
+          const deadline = performance.now() + 3500;
+          await delay(400);
+          while (flashing === operation && performance.now() < deadline) {
+            const ports = (await serial.getPorts().catch(() => [])).filter(isDfuPort);
+            if (isDfuPort(activePort)) break;
+            if (ports.length === 1) {
+              activePort = ports[0];
+              break;
+            }
+            await delay(120);
+          }
+          if (flashing !== operation) return;
+        }
+      }
       operation.phase = 'reboot';
       tester.status = `Firmware transferred. Reconnect ${name} if prompted.`;
       operation.timeout = setTimeout(() => cancelFlash(tester.ready[role]
         ? 'Target updated. Reconnect Master to run the test.'
-        : `Firmware transferred. ${name} did not reconnect.`), 25000);
+        : `Firmware transferred. ${name} did not reconnect.`), 60000);
       render();
       completeFlash();
+      if (flashing === operation && !devices[role]) {
+        await delay(1500);
+        if (flashing === operation && !devices[role] && !selecting) {
+          await connect(role);
+          completeFlash();
+        }
+      }
     } catch (error) {
       if (flashing === operation) cancelFlash(`Flash failed. ${error.message}`);
     }
