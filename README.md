@@ -263,9 +263,11 @@ Compilation & Testing: [@Rowb](https://github.com/Rowb), [@turtle-bazon](https:/
 
 ## Offline browser tester
 
+[Open the web tester on GitHub Pages](https://aroum.github.io/cn_tester/) in desktop Chrome or Edge.
+
 [Preview the web tester](https://htmlpreview.github.io/?https://github.com/aroum/cn_tester/blob/main/web/index.html).
 
-For USB access, open [web/index.html](web/index.html) directly in desktop Chrome or Edge. The HTML contains the interface and both firmware images. It runs from disk without a web server, network access, or an installed `adafruit-nrfutil`.
+For offline use, open [web/index.html](web/index.html) directly in the browser. The HTML contains the interface and both firmware images. It runs from disk without a web server, network access, or an installed `adafruit-nrfutil`.
 
 1. Click **Flash Master**, then **Select Master DFU port**. For first-time setup, double-tap Reset on Master before selecting its DFU port. Keep Target out of DFU while flashing Master.
 2. Click **Connect** beside Master to grant Raw HID access. To install the Target firmware, click **Flash Target** or **Flash Target & Run**. Once Target is in DFU mode, click **Select Target DFU port** and authorize the nice!nano bootloader port. The page sends the embedded firmware using Adafruit serial DFU over Web Serial.
