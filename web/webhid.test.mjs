@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 
-const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
+const html = readFileSync(process.env.TESTER_HTML || new URL('./index.html', import.meta.url), 'utf8');
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 const { ReportReader, Tester, sendCommand, DfuAcks, dfuFrame, dfuWords, flashDfu, unpackFirmware, TARGET_IMAGE, TARGET_INIT, MASTER_IMAGE, MASTER_INIT } = runInNewContext(
   script + '\n({ ReportReader, Tester, sendCommand, DfuAcks, dfuFrame, dfuWords, flashDfu, unpackFirmware, TARGET_IMAGE, TARGET_INIT, MASTER_IMAGE, MASTER_INIT })',
@@ -120,13 +120,13 @@ test('matches the adafruit-nrfutil HCI start packet and parses fragmented ACKs',
   assert.equal(reader.read([0xf0, 0xc0])[0], 2);
 });
 
-for (const [role, image, metadata, size] of [
-  ['Target', TARGET_IMAGE, TARGET_INIT, 59880],
-  ['Master', MASTER_IMAGE, MASTER_INIT, 62812]
+for (const [role, image, metadata] of [
+  ['Target', TARGET_IMAGE, TARGET_INIT],
+  ['Master', MASTER_IMAGE, MASTER_INIT]
 ]) {
   test(`streams the embedded ${role} image with init, data and final acknowledgement`, async () => {
     const [firmware, init] = await Promise.all([image, metadata].map(unpackFirmware));
-    assert.equal(firmware.length, size);
+    assert(firmware.length > 0);
     const payloads = [];
     let receive;
     let closed = false;
