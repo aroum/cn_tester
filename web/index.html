@@ -106,7 +106,8 @@
   .test-details th, .test-details td { padding: 4px 9px; border-bottom: 1px solid var(--border); text-align: left; overflow-wrap: anywhere; }
   #status { margin: 3px 0; color: var(--muted); }
   .console { margin-top: 16px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-alt); }
-  .console header { display: flex; justify-content: space-between; gap: 9px; align-items: center; }
+  .console header { display: flex; justify-content: space-between; gap: 9px; align-items: center; flex-wrap: wrap; }
+  .page-commit { color: var(--muted); align-self: center; }
   .log-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
   .console h3 { font: inherit; font-weight: 650; }
   pre { font: var(--mono); min-height: 3em; max-height: 32vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -164,7 +165,7 @@
   <section id="logPanel" class="console" aria-label="Device logs" hidden>
     <header>
       <strong>Device logs</strong>
-      <div class="actions"><button id="downloadLogs">Download Logs</button><button id="clear">Clear</button></div>
+      <div class="actions"><span id="pageCommit" class="page-commit"></span><button id="downloadLogs">Download Logs</button><button id="clear">Clear</button></div>
     </header>
     <div class="log-columns">
       <div><h3>Master</h3><p id="masterVersion"></p><pre id="masterLog"></pre></div>
@@ -177,6 +178,7 @@
 
 const ROLES = { master: 1, target: 2 };
 const PROTOCOL_VERSION = 1;
+const PAGE_REVISION = 'local';
 const STAGES = ['ALL_HIGH', 'ALL_LOW', 'SEQUENCE'];
 const PIN_COUNT = 19;
 const PAGE = 0xff42;
@@ -549,6 +551,8 @@ function readFirmwareVersion(role, line) {
 
 function mount(hid, serial) {
   const $ = id => document.getElementById(id);
+  const pageCommit = $('pageCommit');
+  if (pageCommit) pageCommit.textContent = `Commit ${PAGE_REVISION}`;
   const pinRows = [
     ['GND', 'B+'], ['D1  P0.06', 'B+'], ['D0  P0.08', 'GND'],
     ['GND', 'RESET'], ['GND', 'VCC'], ['D2  P0.17', 'P0.31  D21'],

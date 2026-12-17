@@ -4,8 +4,21 @@ import base64
 import gzip
 from pathlib import Path
 import re
+import subprocess
 import textwrap
 from zipfile import ZipFile
+
+
+def git_revision(repo_dir: Path) -> str:
+    try:
+        return subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=repo_dir,
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
 
 
 def embed(html: str, role: str, package: Path) -> str:
@@ -37,6 +50,14 @@ def main() -> None:
     args = parser.parse_args()
 
     html = args.template.read_text(encoding="utf-8")
+    revision = git_revision(args.template.resolve().parent)
+    html = re.sub(
+        r"^const PAGE_REVISION = '[^']*';$",
+        f"const PAGE_REVISION = '{revision}';",
+        html,
+        count=1,
+        flags=re.MULTILINE,
+    )
     html = embed(html, "MASTER", args.master)
     html = embed(html, "TARGET", args.target)
     args.output.parent.mkdir(parents=True, exist_ok=True)
