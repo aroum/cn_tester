@@ -29,6 +29,7 @@
     --fail: #ff777a;
     --fail-bg: #40282d;
     --busy: #ffd36b;
+    --inset-shadow: rgba(0, 0, 0, .35);
     --mono: 13px/1.4 ui-monospace, monospace;
     background: var(--bg);
     color: var(--fg);
@@ -55,6 +56,7 @@
     --fail: #cf222e;
     --fail-bg: #ffebe9;
     --busy: #d4a72c;
+    --inset-shadow: rgba(0, 0, 0, .16);
   }
   body { margin: 0; padding: clamp(16px, 5vw, 56px); }
   main { max-width: 690px; margin: auto; }
@@ -82,16 +84,18 @@
   legend { font-weight: 650; }
   .indicators { display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
   .indicators span { display: inline-flex; align-items: center; gap: 5px; }
-  .device { grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; }
+  .device { grid-template-columns: auto minmax(0, 1fr) calc((100% - 18px) / 3); align-items: center; }
   .device + .device { margin-top: 8px; }
+  .device button { width: 100%; }
   .actions { display: flex; flex-wrap: wrap; }
-  .action-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 114px)); gap: 9px; }
+  .action-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
   .action-grid button { width: 100%; }
   [hidden] { display: none !important; }
   button { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; text-align: center; line-height: 1.15; width: 114px; height: 44px; font: inherit; font-weight: 650; padding: 4px 8px; border: 1px solid var(--btn-border); border-radius: 6px; background: var(--btn-bg); color: inherit; cursor: pointer; }
   button:hover:enabled { background: var(--btn-hover); }
   button:disabled { opacity: .48; cursor: default; }
-  #run { background: var(--run-bg); color: var(--run-fg); }
+  #flashRun { background: var(--run-bg); color: var(--run-fg); }
+  #consoleToggle[aria-expanded="true"] { background: var(--btn-hover); box-shadow: inset 0 2px 4px var(--inset-shadow); transform: translateY(1px); }
   progress { display: block; width: 100%; height: 10px; accent-color: var(--pass); }
   progress[data-inactive] { visibility: hidden; }
   .test-details { margin-top: 16px; }
@@ -554,6 +558,7 @@ function mount(hid, serial) {
     ['D9  P1.06', 'P0.09  D10']
   ];
   const pins = new Map();
+  let resetLamp = null;
   for (const labels of pinRows) {
     const row = document.createElement('div');
     row.className = 'pin-row';
@@ -563,7 +568,10 @@ function mount(hid, serial) {
       const lamp = document.createElement('i');
       const code = label.match(/P[01]\.\d{2}/)?.[0] || (label === 'VCC' ? 'P0.13' : null);
       if (code) pins.set(code, lamp);
-      else lamp.dataset.state = 'fixed';
+      else {
+        lamp.dataset.state = 'fixed';
+        if (label === 'RESET') resetLamp = lamp;
+      }
       pin.append(lamp, label);
       row.append(pin);
     }
@@ -575,6 +583,7 @@ function mount(hid, serial) {
   const tester = new Tester(sendTo, render);
   let selecting = false;
   let flashing = null;
+  let targetResetVerified = false;
 
   function sendTo(role, command) {
     const connection = devices[role];
@@ -598,6 +607,7 @@ function mount(hid, serial) {
     for (const [code, element] of pins) {
       lamp(element, tester.pins.has(code) ? 'fail' : tester.state === 'fail' ? 'idle' : tester.state);
     }
+    if (resetLamp) resetLamp.dataset.state = targetResetVerified ? 'pass' : 'fixed';
     for (const button of document.querySelectorAll('[data-role]')) {
       button.disabled = !hid || selecting || busy || !!tester.ready[button.dataset.role];
     }
@@ -749,20 +759,37 @@ function mount(hid, serial) {
       });
     }
     if (!flashing) {
+      if (role === 'target') targetResetVerified = false;
       tester.finish('idle', wasTesting ? `${role} disconnected during the test.` : `${role} disconnected.`);
     } else {
       render();
     }
   }
 
+  function scheduleRebootTimeout(operation) {
+    clearTimeout(operation.timeout);
+    const {role, name} = operation;
+    operation.timeout = setTimeout(() => cancelFlash(tester.ready[role]
+      ? 'Target updated. Reconnect Master to run the test.'
+      : `Firmware transferred. ${name} did not reconnect.`), 60000);
+  }
+
+  async function waitForDfuPort(operation, timeoutMs, pickPort) {
+    const deadline = performance.now() + timeoutMs;
+    while (flashing === operation && performance.now() < deadline) {
+      const ports = await serial.getPorts().catch(() => []);
+      if (flashing !== operation) return null;
+      const port = pickPort(ports);
+      if (port) return port;
+      await delay(120);
+    }
+    return null;
+  }
+
   async function connect(role) {
     selecting = true;
     if (flashing?.phase === 'reboot' && flashing.role === role) {
-      clearTimeout(flashing.timeout);
-      const {name} = flashing;
-      flashing.timeout = setTimeout(() => cancelFlash(tester.ready[role]
-        ? 'Target updated. Reconnect Master to run the test.'
-        : `Firmware transferred. ${name} did not reconnect.`), 60000);
+      scheduleRebootTimeout(flashing);
     }
     render();
     try {
@@ -825,16 +852,10 @@ function mount(hid, serial) {
         await sendTo('master', role === 'master' ? 'DFU_SELF' : 'FLASH');
       }
       if (existing) {
-        const deadline = performance.now() + 1800;
-        while (flashing === operation && performance.now() < deadline) {
-          const ports = await serial.getPorts().catch(() => []);
-          if (flashing !== operation) return;
-          if (devices[role]?.device !== originalDevice) {
-            const port = newDfuPort(ports, existing);
-            if (port) return uploadDfu(operation, port);
-          }
-          await delay(120);
-        }
+        const port = await waitForDfuPort(operation, 1800,
+          ports => devices[role]?.device !== originalDevice ? newDfuPort(ports, existing) : null);
+        if (flashing !== operation) return;
+        if (port) return uploadDfu(operation, port);
       }
       if (flashing !== operation) return;
       operation.phase = 'dfu';
@@ -851,7 +872,8 @@ function mount(hid, serial) {
   function completeFlash() {
     if (flashing?.phase !== 'reboot' || !tester.ready[flashing.role]) return;
     if (flashing.run && !tester.ready.master) return;
-    const {name, run} = flashing;
+    const {role, name, run} = flashing;
+    if (role === 'target') targetResetVerified = true;
     cancelFlash(`${name} firmware installed.`);
     if (run) tester.start();
   }
@@ -904,25 +926,19 @@ function mount(hid, serial) {
           tester.status = `Resetting ${name} for retry (${attempt + 1}/${maxAttempts})…`;
           render();
           await sendTo('master', 'FLASH');
-          const deadline = performance.now() + 3500;
           await delay(400);
-          while (flashing === operation && performance.now() < deadline) {
-            const ports = (await serial.getPorts().catch(() => [])).filter(isDfuPort);
-            if (isDfuPort(activePort)) break;
-            if (ports.length === 1) {
-              activePort = ports[0];
-              break;
-            }
-            await delay(120);
-          }
+          const nextPort = await waitForDfuPort(operation, 3500, ports => {
+            if (isDfuPort(activePort)) return activePort;
+            const candidates = ports.filter(isDfuPort);
+            return candidates.length === 1 ? candidates[0] : null;
+          });
+          if (nextPort) activePort = nextPort;
           if (flashing !== operation) return;
         }
       }
       operation.phase = 'reboot';
       tester.status = `Firmware transferred. Reconnect ${name} if prompted.`;
-      operation.timeout = setTimeout(() => cancelFlash(tester.ready[role]
-        ? 'Target updated. Reconnect Master to run the test.'
-        : `Firmware transferred. ${name} did not reconnect.`), 60000);
+      scheduleRebootTimeout(operation);
       render();
       completeFlash();
       if (flashing === operation && !devices[role]) {
