@@ -90,6 +90,7 @@
   .actions { display: flex; flex-wrap: wrap; }
   .action-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
   .action-grid button { width: 100%; }
+  .help-panel li + li { margin-top: 8px; }
   [hidden] { display: none !important; }
   button { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; text-align: center; line-height: 1.15; width: 114px; height: 44px; font: inherit; font-weight: 650; padding: 4px 8px; border: 1px solid var(--btn-border); border-radius: 6px; background: var(--btn-bg); color: inherit; cursor: pointer; }
   button:hover:enabled { background: var(--btn-hover); }
@@ -149,6 +150,7 @@
           <button id="flashRun">Flash &amp; Run</button>
           <button id="flashMaster">Flash Master</button>
           <button id="consoleToggle" aria-controls="logPanel" aria-expanded="false">Console</button>
+          <button id="helpToggle" aria-controls="helpPanel" aria-expanded="false">Help</button>
         </div>
       </fieldset>
       <progress id="operationProgress" aria-label="Operation progress" data-inactive></progress>
@@ -163,6 +165,16 @@
       <tbody id="pinResults"></tbody>
     </table>
   </details>
+  <section id="helpPanel" class="console help-panel" aria-labelledby="helpTitle" hidden>
+    <header><strong id="helpTitle">How to test a microcontroller</strong></header>
+    <ol>
+      <li><strong>Set up the tester.</strong> Place Master and Target in their holders and connect both boards to this computer via USB.</li>
+      <li><strong>Update Master if needed.</strong> Skip this step if its firmware is up to date. For a first-time setup, double-tap Reset on Master, then click <b>Flash Master</b>. If Master is already connected to the page, <b>Flash Master</b> puts it in bootloader mode automatically. If prompted, select the Master DFU port and wait for the update to finish.</li>
+      <li><strong>Connect Master to the page.</strong> If the Master indicator is not green, click <b>Connect</b> next to Master and select the board.</li>
+      <li><strong>Flash and test Target.</strong> Click <b>Flash &amp; Run</b>. If prompted, select the Target DFU port. The test starts automatically after flashing. If the browser needs access after Target restarts, click <b>Connect</b> next to Target and select the board.</li>
+      <li><strong>Review the results.</strong> Check the <b>Test result</b> indicators and open <b>Pin results</b> for details. Replace Target and click <b>Flash &amp; Run</b> again to test the next board.</li>
+    </ol>
+  </section>
   <section id="logPanel" class="console" aria-label="Device logs" hidden>
     <header>
       <strong>Device logs</strong>
@@ -997,6 +1009,13 @@ function mount(hid, serial) {
       panel.scrollIntoView({block: 'nearest'});
     }
   }
+
+  $('helpToggle').onclick = () => {
+    const panel = $('helpPanel');
+    panel.hidden = !panel.hidden;
+    $('helpToggle').setAttribute('aria-expanded', String(!panel.hidden));
+    if (!panel.hidden) panel.scrollIntoView({block: 'nearest'});
+  };
 
   $('logs').onclick = $('consoleToggle').onclick = toggleConsole;
   $('downloadLogs').onclick = () => {
