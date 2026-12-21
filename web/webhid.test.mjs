@@ -115,6 +115,31 @@ test('records opens and extra HIGH pins, then advances to the next pin', async t
   assert.equal(tester.state, 'fail');
 });
 
+test('does not blame working pins for lines already high during All Low', async t => {
+  const {tester} = await readyTester(t);
+  await tester.start();
+  await masterStage(tester, 'ALL_HIGH', 'ERROR. LOW_PINS: P0_29, P0_02, P0_20');
+  const stuck = 'P1_15, P1_13, P1_00, P0_24, P0_22';
+  await masterStage(tester, 'ALL_LOW', 'ERROR. HIGH_PINS: ' + stuck);
+
+  for (const [expected, measured] of [
+    ['P0_31', 'P0_31, ' + stuck],
+    ['P0_29', stuck],
+    ['P1_15', stuck],
+    ['P0_09', 'P0_09, ' + stuck + ', P0_11']
+  ]) {
+    await masterStage(tester, 'SEQUENCE', 'AWAIT_PIN — ' + expected);
+    await tester.receive('target', 'Target: PIN_HIGH');
+    await tester.receive('master', `Master: PIN_RESULT ${expected} | ${measured}`);
+    await tester.receive('target', 'Target: PIN_LOW');
+  }
+  assert.deepEqual(tester.pinResults.map(result => result.passed).join(','), 'true,false,false,false');
+  assert.equal(tester.pins.has('P0.31'), false);
+  assert.equal(tester.pins.has('P0.29'), true);
+  assert.equal(tester.pins.has('P1.15'), true);
+  assert.equal(tester.pins.has('P0.11'), true);
+});
+
 test('retains failed pins and stage results through completion', async t => {
   const {tester} = await readyTester(t);
   await tester.start();

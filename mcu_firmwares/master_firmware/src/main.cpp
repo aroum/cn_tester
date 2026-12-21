@@ -83,10 +83,9 @@ void setup() {
   digitalWrite(LED_STATUS_PIN, LOW);
   digitalWrite(LED_PCB_PIN, LOW);
 
-  // Test inputs
-  pinMode(VCC_PIN, INPUT);
+  // Bias disconnected test lines LOW so open contacts do not float.
   for (int i = 0; i < NUM_TEST_PINS; i++) {
-    pinMode(TEST_PINS[i], INPUT);
+    pinMode(TEST_PINS[i], INPUT_PULLDOWN);
     pinWasHigh[i] = false;
   }
   toState(STATE_HANDSHAKE);
